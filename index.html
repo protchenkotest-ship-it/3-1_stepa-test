@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gem Crush Saga - UI Fixes</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        #game-container {
+            box-shadow: 0 0 50px #ff00ff80;
+            border-radius: 25px;
+            overflow: hidden;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+</head>
+<body>
+
+<div id="game-container"></div>
+
+<script>
+    const config = {
+        type: Phaser.AUTO,
+        width: 540,
+        height: 1150, 
+        parent: 'game-container',
+        backgroundColor: '#2a004d',
+        scene: {
+            preload: preload,
+            create: create,
+            update: update
+        }
+    };
+
+    const game = new Phaser.Game(config);
+
+    // --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
+    let gridSizeX = 7;
+    let gridSizeY = 9;
+    let tileSize = 60; 
+    
+    let startX = (config.width - (gridSizeX * tileSize)) / 2;
+    let startY = 300; 
+    
+    let tileGrid = [];
+    let selectedTile = null;
+    let canMove = false;
+    let isPaused = false;
+    let isGameOver = false;
+    
+    // --- СЧЕТ И УРОВНИ ---
+    let score = 0;
+    let highScore = localStorage.getItem('gemCrushHighScore') || 0;
+    let currentLevel = 1;
+    let scoreTarget = 3000; 
+    let scoreTextValue; 
+    let centerScoreValue;
+    let bestScoreTextValue; 
+
+    // --- ТАЙМЕР ХОДА ---
+    const MOVE_TIME_LIMIT = 15; 
+    let timeLeft = MOVE_TIME_LIMIT;
+    let timerTextValue;
+    let timerEvent;
+
+    // --- VFX ---
+    let gemEmitters = [];
+    let flashEmitter; 
+    
+    let pauseText; 
+    let gameOverContainer; 
+
+    const gameFont = '"Impact", "Arial Black", sans-serif';
+
+    function preload() {
+        this.load.image('background', 'assets/background.png');
+        this.load.image('char_man', 'assets/char_man.png');
+        this.load.image('char_girl1', 'assets/char_girl1.png');
+        this.load.image('char_girl2', 'assets/char_girl2.png');
+        this.load.image('icon_star', 'assets/icon_star.png');
+        this.load.image('icon_bolt', 'assets/icon_bolt.png');
+        this.load.image('icon_eye', 'assets/icon_eye.png');
+        this.load.image('icon_gear', 'assets/icon_gear.png');
+        this.load.image('btn_play_yellow', 'assets/btn_play_yellow.png'); 
+        this.load.image('gem1', 'assets/gem1.png'); 
+        this.load.image('gem2', 'assets/gem2.png'); 
+        this.load.image('gem3', 'assets/gem3.png'); 
+        this.load.image('gem4', 'assets/gem4.png'); 
+        this.load.image('gem5', 'assets/gem5.png'); 
+        this.load.image('gem6', 'assets/gem6.png');
+        this.load.image('gem7', 'assets/gem7.png'); 
+        this.load.image('gem8', 'assets/gem8.png'); 
+    }
+
+    function create() {
+        initGameVariables();
+
+        let bg = this.add.image(0, 0, 'background').setOrigin(0, 0);
+        bg.displayWidth = config.width; bg.displayHeight = config.height; bg.setDepth(0);
+
+        // VFX
+        createDistinctVFX(this);
+
+        // ПЕРСОНАЖИ
+        this.add.image(120, 300, 'char_man').setScale(0.85).setDepth(1);
+        this.add.image(70, config.height - 130, 'char_girl1').setScale(0.9).setDepth(1);
+        this.add.image(config.width - 70, config.height - 130, 'char_girl2').setScale(0.9).setDepth(1);
+
+        // UI
+        drawGamePanel(this);
+        createTopUI_Procedural(this);
+        createBottomUI_Procedural(this);
+
+        pauseText = this.add.text(config.width/2, startY + (gridSizeY*tileSize)/2, "PAUSED", {
+            fontSize: '64px', fill: '#ffffff', stroke: '#000', strokeThickness: 8, fontFamily: gameFont
+        }).setOrigin(0.5).setDepth(30).setVisible(false);
+
+        createInitialGrid(this);
+        canMove = true;
+        startMoveTimer(this);
+    }
+
+    function initGameVariables() {
+        score = 0; currentLevel = 1; scoreTarget = 3000; timeLeft = MOVE_TIME_LIMIT; 
+        isPaused = false; isGameOver = false;
+        highScore = localStorage.getItem('gemCrushHighScore') || 0;
+        if (gameOverContainer) gameOverContainer.destroy();
+    }
+
+    function createDistinctVFX(scene) {
+        gemEmitters = [];
+        let flareGfx = scene.make.graphics({x:0,y:0,add:false});
+        flareGfx.fillStyle(0xffffff, 1); flareGfx.fillCircle(10,10,10); flareGfx.generateTexture('tex_flare', 20, 20);
+        let pixelGfx = scene.make.graphics({x:0,y:0,add:false});
+        pixelGfx.fillStyle(0xffffff, 1); pixelGfx.fillRect(0,0,10,10); pixelGfx.generateTexture('tex_pixel', 10, 10);
+        let ringGfx = scene.make.graphics({x:0,y:0,add:false});
+        ringGfx.lineStyle(4, 0xffffff, 1); ringGfx.strokeCircle(16,16,14); ringGfx.generateTexture('tex_ring', 32, 32);
+        let bigFlashGfx = scene.make.graphics({x:0,y:0,add:false});
+        bigFlashGfx.fillStyle(0xffffff, 1); bigFlashGfx.fillCircle(32,32,32); bigFlashGfx.generateTexture('tex_big_flash', 64, 64);
+
+        const commonConfig = {emitting: false, depth: 20};
+
+        gemEmitters[0] = scene.add.particles(0, 0, 'tex_flare', { ...commonConfig,
+            speed: { min: 300, max: 600 }, angle: { min: 0, max: 360 }, scale: { start: 1.2, end: 0 }, 
+            tint: 0xff0000, blendMode: 'ADD', lifespan: 600, quantity: 40 
+        });
+        gemEmitters[1] = scene.add.particles(0, 0, 'tex_ring', { ...commonConfig,
+            speed: 0, scale: { start: 0.5, end: 3.5 }, alpha: { start: 1, end: 0 }, 
+            tint: 0x0000ff, blendMode: 'SCREEN', lifespan: 500, quantity: 2 
+        });
+        gemEmitters[2] = scene.add.particles(0, 0, 'tex_pixel', { ...commonConfig,
+            speedY: { min: 150, max: 400 }, speedX: { min: -100, max: 100 }, gravityY: 500,
+            scale: { start: 0.7, end: 0.3 }, tint: 0x00ff00, lifespan: 800, quantity: 30
+        });
+        gemEmitters[3] = scene.add.particles(0, 0, 'tex_flare', { ...commonConfig,
+            speed: { min: 400, max: 800 }, scale: { start: 1.5, end: 0.5 }, alpha: { start: 1, end: 0 },
+            tint: 0xffff00, blendMode: 'ADD', lifespan: 300, quantity: 45
+        });
+        gemEmitters[4] = scene.add.particles(0, 0, 'tex_flare', { ...commonConfig,
+            speed: { min: -150, max: -300 }, angle: { min: 0, max: 360 }, scale: { start: 1.0, end: 0 },
+            tint: 0xff00ff, lifespan: 700, quantity: 25
+        });
+        gemEmitters[5] = scene.add.particles(0, 0, 'tex_flare', { ...commonConfig,
+            speedY: { min: -150, max: -350 }, speedX: { min: -50, max: 50 }, gravityY: -150,
+            scale: { start: 1.0, end: 0.4 }, alpha: { start: 1, end: 0 },
+            tint: 0xff4500, blendMode: 'ADD', lifespan: 700, quantity: 20
+        });
+        gemEmitters[6] = scene.add.particles(0, 0, 'tex_pixel', { ...commonConfig,
+            speed: { min: 200, max: 400 }, angle: { min: 0, max: 360 }, rotate: { min: 0, max: 720 },
+            scale: 0.6, tint: 0x00ffff, lifespan: 600, quantity: 35
+        });
+        gemEmitters[7] = scene.add.particles(0, 0, 'tex_flare', { ...commonConfig,
+            speed: { min: 250, max: 450 }, angle: { min: 240, max: 300 },
+            gravityY: 600, scale: { start: 0.8, end: 0.3 },
+            tint: 0xff1493, lifespan: 900, quantity: 30
+        });
+        flashEmitter = scene.add.particles(0, 0, 'tex_big_flash', { ...commonConfig,
+            speed: 0, scale: { start: 1, end: 3 }, alpha: { start: 1, end: 0 },
+            tint: 0xffffff, blendMode: 'ADD', lifespan: 200, quantity: 1
+        });
+    }
+
+    function drawGamePanel(scene) {
+        const graphics = scene.add.graphics();
+        graphics.fillStyle(0x1a0a33, 0.6); 
+        let padding = 10;
+        let panelX = startX - padding;
+        let panelY = startY - padding;
+        let panelWidth = (gridSizeX * tileSize) + (padding * 2);
+        let panelHeight = (gridSizeY * tileSize) + (padding * 2);
+        graphics.fillRoundedRect(panelX, panelY, panelWidth, panelHeight, 20);
+        
+        graphics.lineStyle(2, 0x5c2c85, 0.8); 
+        graphics.fillStyle(0x2a1442, 0.9); 
+
+        for (let i = 0; i < gridSizeX; i++) {
+            for (let j = 0; j < gridSizeY; j++) {
+                let cellX = startX + i * tileSize + 2; 
+                let cellY = startY + j * tileSize + 2;
+                let cellSize = tileSize - 4;
+                graphics.fillRoundedRect(cellX, cellY, cellSize, cellSize, 8);
+                graphics.strokeRoundedRect(cellX, cellY, cellSize, cellSize, 8);
+            }
+        }
+        graphics.setDepth(2);
+    }
+
+    function createTopUI_Procedural(scene) {
+        const uiGraphics = scene.add.graphics();
+        uiGraphics.setDepth(10);
+
+        // Левая панель
+        uiGraphics.fillStyle(0x4a1a75, 1); uiGraphics.lineStyle(3, 0xffd700, 1);
+        uiGraphics.fillRoundedRect(10, 20, 280, 60, 30); uiGraphics.strokeRoundedRect(10, 20, 280, 60, 30);
+
+        // Центральный круг
+        const circleX = config.width / 2; const circleY = 60; const radius = 55;
+        uiGraphics.lineStyle(8, 0xffd700, 0.3); uiGraphics.strokeCircle(circleX, circleY, radius + 2);
+        uiGraphics.fillStyle(0x330066, 1); uiGraphics.lineStyle(4, 0xffd700, 1);
+        uiGraphics.fillCircle(circleX, circleY, radius); uiGraphics.strokeCircle(circleX, circleY, radius);
+
+        // Оранжевая подложка под таймер
+        const timerBgY = 145;
+        const timerBgWidth = 140;
+        uiGraphics.fillStyle(0xff6600, 0.9); uiGraphics.fillRoundedRect(circleX - timerBgWidth/2, timerBgY - 20, timerBgWidth, 40, 10);
+        uiGraphics.lineStyle(2, 0xffcc00, 1); uiGraphics.strokeRoundedRect(circleX - timerBgWidth/2, timerBgY - 20, timerBgWidth, 40, 10);
+
+        // Правая панель для иконок
+        let btnStartX = config.width - 200; 
+        let btnY = 20; let btnSpacing = 60; let btnSize = 60;
+        let iconPanelWidth = (btnSpacing*2 + btnSize) + 20;
+        
+        uiGraphics.fillStyle(0x4a1a75, 1); uiGraphics.lineStyle(3, 0xffd700, 1);
+        uiGraphics.fillRoundedRect(btnStartX - 10, btnY, iconPanelWidth, btnSize + 20, 20);
+        uiGraphics.strokeRoundedRect(btnStartX - 10, btnY, iconPanelWidth, btnSize + 20, 20);
+        uiGraphics.lineStyle(2, 0xffd700, 0.5);
+        for (let i = 0; i < 3; i++) { let x = btnStartX + i * btnSpacing; uiGraphics.strokeRoundedRect(x, btnY + 10, btnSize, btnSize, 15); }
+
+        // ИЗМЕНЕНИЕ 1: Новая отдельная плашка для рекорда (УМЕНЬШЕНА И ПЕРЕКРАШЕНА)
+        let scorePanelWidth = 150; // Новая ширина
+        // Вычисляем X чтобы прижать к правому краю верхней плашки иконок
+        let scorePanelX = (btnStartX - 10) + iconPanelWidth - scorePanelWidth;
+        let scorePanelY = btnY + btnSize + 30; // Чуть выше
+
+        // Стиль: Фиолетовая подложка с золотой обводкой
+        uiGraphics.fillStyle(0x4a1a75, 1); 
+        uiGraphics.lineStyle(2, 0xffd700, 1);
+        uiGraphics.fillRoundedRect(scorePanelX, scorePanelY, scorePanelWidth, 40, 10);
+        uiGraphics.strokeRoundedRect(scorePanelX, scorePanelY, scorePanelWidth, 40, 10);
+
+        // Текст и иконки
+        try { scene.add.image(40, 50, 'icon_star').setDepth(11); } catch(e){}
+        scoreTextValue = scene.add.text(135, 50, `LVL ${currentLevel} | ${score.toLocaleString()}`, { 
+            fontSize: '22px', fill: '#ffffff', fontFamily: 'Arial', fontStyle: 'bold', stroke: '#4b0082', strokeThickness: 3
+        }).setOrigin(0.5).setDepth(11);
+
+        scene.add.text(circleX, 40, 'SCORE', { fontSize: '18px', fill: '#e6e6e6', fontFamily: 'Arial', fontStyle: 'bold' }).setOrigin(0.5).setDepth(11);
+        centerScoreValue = scene.add.text(circleX, 75, '0', { fontSize: '48px', fill: '#ffd700', fontFamily: 'Arial', fontStyle: 'bold', stroke: '#b8860b', strokeThickness: 4 }).setOrigin(0.5).setDepth(11);
+        
+        // ИЗМЕНЕНИЕ 3: Текст рекорда (Желтый цвет, центрирован по новой плашке)
+        bestScoreTextValue = scene.add.text(scorePanelX + scorePanelWidth / 2, scorePanelY + 20, `BEST: ${parseInt(highScore).toLocaleString()}`, {
+            fontSize: '18px', fill: '#ffd700', fontFamily: gameFont, stroke: '#b8860b', strokeThickness: 3
+        }).setOrigin(0.5).setDepth(11);
+
+        scene.add.text(circleX - 30, timerBgY, 'TIME:', { 
+            fontSize: '20px', fill: '#fff', fontFamily: gameFont, stroke: '#000', strokeThickness: 2
+        }).setOrigin(0.5).setDepth(11);
+        timerTextValue = scene.add.text(circleX + 35, timerBgY, timeLeft, { 
+            fontSize: '30px', fill: '#fff', fontFamily: gameFont, stroke: '#000', strokeThickness: 3 
+        }).setOrigin(0.5).setDepth(11);
+
+        let iconY = btnY + 10 + btnSize / 2;
+        try {
+            scene.add.image(btnStartX + btnSize/2, iconY, 'icon_bolt').setDepth(11);
+            scene.add.image(btnStartX + btnSpacing + btnSize/2, iconY, 'icon_eye').setDepth(11);
+            scene.add.image(btnStartX + btnSpacing*2 + btnSize/2, iconY, 'icon_gear').setDepth(11);
+        } catch(e){}
+    }
+
+    function createBottomUI_Procedural(scene) {
+        let bottomY = config.height - 250;
+        const bottomGraphics = scene.add.graphics();
+        bottomGraphics.lineStyle(5, 0xff66ff, 1);
+        bottomGraphics.beginPath(); bottomGraphics.moveTo(0, bottomY + 50); bottomGraphics.lineTo(config.width, bottomY + 50); bottomGraphics.strokePath();
+        bottomGraphics.lineStyle(2, 0xff99ff, 0.5);
+        bottomGraphics.beginPath(); bottomGraphics.moveTo(0, bottomY + 47); bottomGraphics.lineTo(config.width, bottomY + 47); bottomGraphics.strokePath();
+        bottomGraphics.setDepth(4);
+
+        let titleStartY = bottomY + 130;
+        scene.add.text(config.width / 2, titleStartY, 'GEM', {
+            fontSize: '32px', fill: '#ffd700', fontFamily: gameFont,
+            shadow: { offsetX: 2, offsetY: 2, color: '#ff66ff', blur: 5, stroke: false, fill: true }
+        }).setOrigin(0.5).setDepth(11);
+        
+        scene.add.text(config.width / 2, titleStartY + 40, 'CRUSH', {
+            fontSize: '52px', fill: '#ff1493', fontFamily: gameFont,
+             shadow: { offsetX: 3, offsetY: 3, color: '#6a0dad', blur: 10, stroke: false, fill: true }
+        }).setOrigin(0.5).setDepth(11);
+
+        scene.add.text(config.width / 2, titleStartY + 85, 'SAGA!', {
+            fontSize: '32px', fill: '#ffd700', fontFamily: gameFont,
+             shadow: { offsetX: 2, offsetY: 2, color: '#ff66ff', blur: 5, stroke: false, fill: true }
+        }).setOrigin(0.5).setDepth(11);
+
+        let btnY = bottomY + 10; 
+        try { 
+            let btn = scene.add.image(config.width / 2, btnY, 'btn_play_yellow').setDepth(10).setScale(0.4);
+            btn.setInteractive();
+            scene.tweens.add({ targets: btn, scaleX: 0.45, scaleY: 0.45, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+            btn.on('pointerdown', function() { togglePause(scene); });
+        } catch(e) {}
+    }
+
+    function update() {}
+
+    function togglePause(scene) {
+        if (isGameOver) return; 
+        isPaused = !isPaused; 
+        if (isPaused) {
+            if (timerEvent) timerEvent.paused = true; canMove = false; pauseText.setVisible(true); scene.tweens.pauseAll(); 
+            gemEmitters.forEach(emitter => emitter.pause()); flashEmitter.pause();
+        } else {
+            if (timerEvent) timerEvent.paused = false; canMove = true; pauseText.setVisible(false); scene.tweens.resumeAll();
+            gemEmitters.forEach(emitter => emitter.resume()); flashEmitter.resume();
+        }
+    }
+
+    function startMoveTimer(scene) {
+        if (timerEvent) timerEvent.remove(); resetMoveTimer(); 
+        timerEvent = scene.time.addEvent({ delay: 1000, callback: updateTimerTick, callbackScope: scene, loop: true });
+    }
+    function stopMoveTimer() { if (timerEvent) { timerEvent.remove(); timerEvent = null; } }
+    function resetMoveTimer() { timeLeft = MOVE_TIME_LIMIT; timerTextValue.setText(timeLeft); }
+    function updateTimerTick() {
+        if (!canMove || isPaused || isGameOver) return; 
+        timeLeft--; timerTextValue.setText(timeLeft);
+        if (timeLeft <= 0) handleTimeout(this);
+    }
+
+    function handleTimeout(scene) {
+        stopMoveTimer(); canMove = false; isGameOver = true;
+        let isNewRecord = false;
+        if (score > highScore) {
+            highScore = score; localStorage.setItem('gemCrushHighScore', highScore); isNewRecord = true;
+        }
+        gameOverContainer = scene.add.container(0, 0).setDepth(40);
+        let darkOverlay = scene.add.rectangle(config.width/2, config.height/2, config.width, config.height, 0x000000, 0.7);
+        darkOverlay.setInteractive(); darkOverlay.on('pointerdown', function() { scene.scene.restart(); });
+        gameOverContainer.add(darkOverlay);
+
+        const bannerY = config.height / 2; const bannerGraphics = scene.add.graphics();
+        bannerGraphics.fillStyle(0x2a0000, 0.9); bannerGraphics.lineStyle(6, 0xff0000, 1);
+        bannerGraphics.fillRoundedRect(config.width/2 - 200, bannerY - 120, 400, 240, 20);
+        bannerGraphics.strokeRoundedRect(config.width/2 - 200, bannerY - 120, 400, 240, 20);
+        gameOverContainer.add(bannerGraphics);
+
+        let gameOverText = scene.add.text(config.width/2, bannerY - 50, "GAME OVER", {
+            fontSize: '58px', fill: '#ff3333', fontFamily: gameFont,
+            stroke: '#500000', strokeThickness: 8, shadow: { offsetX: 4, offsetY: 4, color: '#000', blur: 10, stroke: true, fill: true }
+        }).setOrigin(0.5);
+        gameOverContainer.add(gameOverText);
+
+        let finalScoreText = scene.add.text(config.width/2, bannerY + 20, `Final Score: ${score.toLocaleString()}`, {
+            fontSize: '28px', fill: '#ffffff', fontFamily: 'Arial', fontStyle: 'bold'
+        }).setOrigin(0.5);
+        gameOverContainer.add(finalScoreText);
+
+        if (isNewRecord) {
+             let newRecordText = scene.add.text(config.width/2, bannerY + 60, "NEW HIGH SCORE!", {
+                fontSize: '32px', fill: '#ffd700', fontFamily: gameFont, stroke: '#b8860b', strokeThickness: 4
+            }).setOrigin(0.5);
+            gameOverContainer.add(newRecordText);
+             scene.tweens.add({targets: newRecordText, scale: 1.1, duration: 500, yoyo: true, repeat: -1});
+        }
+
+        let restartText = scene.add.text(config.width/2, bannerY + 150, "TAP TO RESTART", {
+            fontSize: '24px', fill: '#cccccc', fontFamily: 'Arial'
+        }).setOrigin(0.5);
+        gameOverContainer.add(restartText);
+        scene.tweens.add({targets: restartText, alpha: 0.5, duration: 800, yoyo: true, repeat: -1});
+
+        gameOverContainer.setScale(0);
+        scene.tweens.add({ targets: gameOverContainer, scaleX: 1, scaleY: 1, duration: 500, ease: 'Back.easeOut' });
+    }
+
+    // --- ЛОГИКА ИГРЫ ---
+
+    function createInitialGrid(scene) {
+        for (let i = 0; i < gridSizeX; i++) { tileGrid[i] = []; for (let j = 0; j < gridSizeY; j++) { tileGrid[i][j] = null; } }
+        fillGrid(scene);
+    }
+    
+    function fillGrid(scene) {
+         for (let i = 0; i < gridSizeX; i++) {
+            for (let j = 0; j < gridSizeY; j++) {
+                if(tileGrid[i][j]) tileGrid[i][j].destroy();
+                let randomType;
+                do { randomType = Phaser.Math.Between(1, 8); } while (checkPotentialMatch(i, j, randomType));
+                addTile(scene, i, j, randomType);
+            }
+        }
+    }
+    
+    function shuffleBoard(scene) { fillGrid(scene); scene.time.delayedCall(1500, function() { canMove = true; startMoveTimer(scene); }); }
+
+    function checkPotentialMatch(col, row, type) {
+        if (col > 1 && tileGrid[col - 1][row].tileType === type && tileGrid[col - 2][row].tileType === type) return true;
+        if (row > 1 && tileGrid[col][row - 1].tileType === type && tileGrid[col][row - 2].tileType === type) return true;
+        return false;
+    }
+
+    function addTile(scene, col, row, type) {
+        let x = startX + col * tileSize + tileSize / 2; let y = startY + row * tileSize + tileSize / 2;
+        let tile = scene.add.sprite(x, y, 'gem' + type);
+        tile.setDisplaySize(tileSize - 8, tileSize - 8); tile.setDepth(3); tile.setInteractive();
+        tile.gridData = { col: col, row: row }; tile.tileType = type; tileGrid[col][row] = tile;
+        tile.on('pointerdown', function () { if (canMove && !isPaused && !isGameOver) handleTileClick(scene, this); });
+    }
+
+    function handleTileClick(scene, clickedTile) {
+        if (selectedTile === null) {
+            selectedTile = clickedTile; scene.tweens.add({ targets: selectedTile, scale: 1.1, duration: 100 });
+        } else {
+            scene.tweens.add({ targets: selectedTile, scale: 1.0, duration: 100 });
+            if (selectedTile === clickedTile) { selectedTile = null; return; }
+            let colDiff = Math.abs(selectedTile.gridData.col - clickedTile.gridData.col);
+            let rowDiff = Math.abs(selectedTile.gridData.row - clickedTile.gridData.row);
+            if ((colDiff === 1 && rowDiff === 0) || (colDiff === 0 && rowDiff === 1)) {
+                canMove = false; stopMoveTimer(); swapTiles(scene, selectedTile, clickedTile); selectedTile = null;
+            } else {
+                selectedTile = clickedTile; scene.tweens.add({ targets: selectedTile, scale: 1.1, duration: 100 });
+            }
+        }
+    }
+
+    function swapTiles(scene, tile1, tile2) {
+        let tempCol = tile1.gridData.col; let tempRow = tile1.gridData.row;
+        tileGrid[tile1.gridData.col][tile1.gridData.row] = tile2; tileGrid[tile2.gridData.col][tile2.gridData.row] = tile1;
+        tile1.gridData.col = tile2.gridData.col; tile1.gridData.row = tile2.gridData.row; tile2.gridData.col = tempCol; tile2.gridData.row = tempRow;
+        scene.tweens.add({ targets: tile1, x: tile2.x, y: tile2.y, duration: 300, ease: 'Power2' });
+        scene.tweens.add({
+            targets: tile2, x: tile1.x, y: tile1.y, duration: 300, ease: 'Power2',
+            onComplete: function() { checkForMatches(scene); }
+        });
+    }
+
+    function checkForMatches(scene) {
+        let matches = new Set();
+        for (let j = 0; j < gridSizeY; j++) {
+            for (let i = 0; i < gridSizeX - 2; i++) {
+                if (tileGrid[i][j] && tileGrid[i+1][j] && tileGrid[i+2][j]) {
+                   if (tileGrid[i][j].tileType === tileGrid[i+1][j].tileType && tileGrid[i+1][j].tileType === tileGrid[i+2][j].tileType) {
+                        matches.add(tileGrid[i][j]); matches.add(tileGrid[i+1][j]); matches.add(tileGrid[i+2][j]);
+                    }
+                }
+            }
+        }
+        for (let i = 0; i < gridSizeX; i++) {
+            for (let j = 0; j < gridSizeY - 2; j++) {
+                if (tileGrid[i][j] && tileGrid[i][j+1] && tileGrid[i][j+2]) {
+                    if (tileGrid[i][j].tileType === tileGrid[i][j+1].tileType && tileGrid[i][j+1].tileType === tileGrid[i][j+2].tileType) {
+                        matches.add(tileGrid[i][j]); matches.add(tileGrid[i][j+1]); matches.add(tileGrid[i][j+2]);
+                    }
+                }
+            }
+        }
+        if (matches.size > 0) { removeMatches(scene, matches); } else { canMove = true; startMoveTimer(scene); }
+    }
+
+    function removeMatches(scene, matches) {
+        let scoreIncrease = matches.size * 100; score += scoreIncrease;
+        scoreTextValue.setText(`LVL ${currentLevel} | ${score.toLocaleString()}`);
+        centerScoreValue.setText(scoreIncrease); 
+        scene.tweens.add({ targets: [scoreTextValue, centerScoreValue], scale: 1.2, duration: 100, yoyo: true });
+        checkLevelUp(scene);
+        matches.forEach(tile => {
+            let emitterIndex = tile.tileType - 1;
+            if (gemEmitters[emitterIndex]) gemEmitters[emitterIndex].explode(30, tile.x, tile.y);
+            flashEmitter.explode(1, tile.x, tile.y);
+
+            tileGrid[tile.gridData.col][tile.gridData.row] = null;
+            scene.tweens.add({ targets: tile, alpha: 0, scale: 0.1, duration: 200, onComplete: function() { tile.destroy(); } });
+        });
+        scene.time.delayedCall(250, function() { fallDown(scene); });
+    }
+    
+    function checkLevelUp(scene) {
+        if (score >= scoreTarget) {
+            currentLevel++; scoreTarget += 5000; scoreTextValue.setText(`LVL ${currentLevel} | ${score.toLocaleString()}`);
+            let levelUpText = scene.add.text(config.width/2, config.height/2, "LEVEL UP!", { fontSize: '64px', fill: '#ffd700', stroke: '#ffffff', strokeThickness: 6 }).setOrigin(0.5).setDepth(30).setScale(0);
+            scene.tweens.add({ targets: levelUpText, scale: 1.5, alpha: 0, duration: 1500, ease: 'Power2', onComplete: () => levelUpText.destroy() });
+        }
+    }
+
+    function fallDown(scene) {
+        let moved = false;
+        for (let i = 0; i < gridSizeX; i++) {
+            for (let j = gridSizeY - 1; j > 0; j--) {
+                if (tileGrid[i][j] === null && tileGrid[i][j-1] !== null) {
+                    let tile = tileGrid[i][j-1];
+                    tileGrid[i][j] = tile; tileGrid[i][j-1] = null; tile.gridData.row = j;
+                    let newY = startY + j * tileSize + tileSize / 2;
+                    scene.tweens.add({ targets: tile, y: newY, duration: 200, ease: 'Bounce.easeOut' });
+                    moved = true;
+                }
+            }
+        }
+        if (moved) { scene.time.delayedCall(250, function() { fallDown(scene); }); } else { refillGrid(scene); }
+    }
+
+    function refillGrid(scene) {
+        let refilled = false;
+        for (let i = 0; i < gridSizeX; i++) {
+            for (let j = 0; j < gridSizeY; j++) {
+                if (tileGrid[i][j] === null) {
+                    let randomType = Phaser.Math.Between(1, 8);
+                    addTile(scene, i, j, randomType);
+                    let tile = tileGrid[i][j]; tile.y = startY - tileSize; 
+                    let targetY = startY + j * tileSize + tileSize / 2;
+                    scene.tweens.add({ targets: tile, y: targetY, duration: 300, ease: 'Power2' });
+                    refilled = true;
+                }
+            }
+        }
+        if (refilled) { scene.time.delayedCall(350, function() { checkForMatches(scene); }); } else { canMove = true; startMoveTimer(scene); }
+    }
+</script>
+</body>
+</html>
